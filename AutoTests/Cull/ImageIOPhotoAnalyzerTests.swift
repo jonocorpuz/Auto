@@ -79,6 +79,34 @@ struct ImageIOPhotoAnalyzerTests {
         #expect(d < .seconds(2))
     }
 
+    @Test func manyAnalysesAtOnceAllFinish() async throws {
+        let dir = try tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("a.jpg")
+        try ImageFixtures.jpeg(at: src, size: size, fill: { $0.setFillColor(gray: 0.5, alpha: 1); $0.fill(CGRect(origin: .zero, size: CGSize(width: 800, height: 600))) })
+        let work = dir.appendingPathComponent("work")
+        let finished = await withTaskGroup(of: Bool.self) { tasks -> Int in
+            for index in 0..<32 {
+                tasks.addTask { (try? await ImageIOPhotoAnalyzer().analyze(src, workName: "w\(index)", workDir: work, spec: PreviewSpec())) != nil }
+            }
+            var count = 0
+            for await ok in tasks where ok { count += 1 }
+            return count
+        }
+        #expect(finished == 32)
+    }
+
+    @Test func cancelledAnalysisThrows() async throws {
+        let dir = try tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("a.jpg")
+        try ImageFixtures.jpeg(at: src, size: size, fill: { _ in })
+        let task = Task {
+            try await Task.sleep(for: .seconds(60))
+            return try await ImageIOPhotoAnalyzer().analyze(src, workName: "w", workDir: dir, spec: PreviewSpec())
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
+
     @Test func undecodableThrows() async throws {
         let dir = try tempDir()
         let bad = dir.appendingPathComponent("bad.jpg")

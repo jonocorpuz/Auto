@@ -25,10 +25,49 @@ nonisolated struct ImageIOPhotoAnalyzer: PhotoAnalyzer {
 
     // MARK: - Analyze
 
+    /// Decodes run on this queue, never on Swift's concurrency threads. A RAW decode blocks its
+    /// thread while Apple's RAW engine does its own work on other threads; when every concurrency
+    /// thread is blocked that way the engine gets starved and all decodes stall together.
+    private static let decodeQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "Auto.ImageIOPhotoAnalyzer.decode"
+        // Half the cores measured fastest for RAW files; more decodes at once only contend.
+        queue.maxConcurrentOperationCount = max(1, ProcessInfo.processInfo.activeProcessorCount / 2)
+        return queue
+    }()
+
+    /// Set when the calling task is cancelled, so a queued or running decode can stop early.
+    private final class CancellationFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        var isCancelled: Bool { lock.withLock { cancelled } }
+        func cancel() { lock.withLock { cancelled = true } }
+    }
+
     func analyze(_ url: URL, workName: String, workDir: URL, spec: PreviewSpec) async throws
         -> (PhotoMetrics, preview: URL, faceStrip: URL?)
     {
         try Task.checkCancellation()
+        let cancellation = CancellationFlag()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                Self.decodeQueue.addOperation {
+                    let result = Result {
+                        try Self.analyzeOnDecodeQueue(url, workName: workName, workDir: workDir, spec: spec,
+                                                      cancellation: cancellation)
+                    }
+                    continuation.resume(with: result)
+                }
+            }
+        } onCancel: {
+            cancellation.cancel()
+        }
+    }
+
+    private static func analyzeOnDecodeQueue(
+        _ url: URL, workName: String, workDir: URL, spec: PreviewSpec, cancellation: CancellationFlag
+    ) throws -> (PhotoMetrics, preview: URL, faceStrip: URL?) {
+        if cancellation.isCancelled { throw CancellationError() }
         let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, opts as CFDictionary),
               CGImageSourceGetCount(source) > 0 else { throw PhotoAnalyzerError.undecodable }
@@ -52,7 +91,7 @@ nonisolated struct ImageIOPhotoAnalyzer: PhotoAnalyzer {
         let sharp = Self.laplacianVariance(gray, region: nil)
         let hash = Self.dHash(image)
 
-        try Task.checkCancellation()
+        if cancellation.isCancelled { throw CancellationError() }
         let vision = Self.runVision(image)
         var faces = vision.faces
         // Face sharpness is measured on the largest face only.
