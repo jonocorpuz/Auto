@@ -553,10 +553,7 @@ extension AppModel {
             try ShootPlanner.checkDestination(job.destDir, root: root, cardVolumes: cardVolumes)
             if !roots.contains(root) { roots.append(root) }
         }
-        try await ShootSyncPlanner.checkSpace(plan, free: { url in
-            let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            return values?.volumeAvailableCapacityForImportantUsage
-        })
+        try await ShootSyncPlanner.checkSpace(plan, free: { VolumeSpace.freeBytes(at: $0) })
         for root in roots {
             let jobsInRoot = plan.jobs.filter { $0.root == root }
             try ShootPlanner.createDirectories(ShootPlanner.directories(for: jobsInRoot), root: root, cardVolumes: cardVolumes)

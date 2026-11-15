@@ -511,11 +511,7 @@ extension AppModel {
         #if DEBUG
         if let fake = _testFreeSpace { return fake }
         #endif
-        return { Self.diskFreeSpace($0) }
-    }
-
-    nonisolated private static func diskFreeSpace(_ url: URL) -> Int64? {
-        (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        return { VolumeSpace.freeBytes(at: $0) }
     }
 
     /// Copy-time pruning dropped files already verified inside a copy of the target shoot: every other copy of
