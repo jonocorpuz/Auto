@@ -45,6 +45,8 @@ nonisolated enum ShootFolders {
         case .directory, .symlink, .other: throw ShootError.corruptSidecar
         case .regular: break
         }
+        // An empty placeholder is an interrupted first write (exFAT/FAT drives), not a shoot.
+        if ExclusiveRename.isPlaceholder(dir: AT_FDCWD, url.path) { return nil }
         guard let data = try? Data(contentsOf: url) else { throw ShootError.corruptSidecar }
         return try ShootSidecar.decode(data)
     }
@@ -77,8 +79,10 @@ nonisolated enum ShootFolders {
 
     /// Writes the sidecar once, via the folder's file descriptor so nothing is resolved twice:
     /// open dir (no symlink) -> verify not on a card -> temp (exclusive create) -> F_FULLFSYNC ->
-    /// exclusive rename -> sync dir. An existing sidecar is never replaced.
-    static func writeSidecar(_ sidecar: ShootSidecar, in folder: URL, cardVolumes: [URL] = []) throws {
+    /// exclusive rename (`ExclusiveRename`, which also covers exFAT/FAT drives) -> sync dir.
+    /// An existing sidecar is never replaced.
+    static func writeSidecar(_ sidecar: ShootSidecar, in folder: URL, cardVolumes: [URL] = [],
+                             atomicRename: ExclusiveRename.AtomicRename = ExclusiveRename.systemAtomicRename) throws {
         let data = try ShootSidecar.encode(sidecar)
         let folderFD = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard folderFD >= 0 else {
@@ -104,8 +108,10 @@ nonisolated enum ShootFolders {
             throw posix(failure)
         }
 
-        if renameatx_np(folderFD, tmpName, folderFD, ShootSidecar.fileName, UInt32(RENAME_EXCL)) != 0 {
-            let code = errno
+        ExclusiveRename.removeLeftoverPlaceholder(dir: folderFD, ShootSidecar.fileName)
+        let code = ExclusiveRename.rename(fromDir: folderFD, tmpName, toDir: folderFD, ShootSidecar.fileName,
+                                          atomicRename: atomicRename)
+        if code != 0 {
             unlinkat(folderFD, tmpName, 0)
             if code == EEXIST, let existing = try readSidecar(in: folder) { throw ShootError.alreadyAShoot(existing.id) }
             throw posix(code)

@@ -224,6 +224,9 @@ nonisolated final class CopyEngine: @unchecked Sendable {
         }
         var dest = job.destDir.appendingPathComponent(name)
 
+        // An empty placeholder from an interrupted move (exFAT/FAT drives) isn't a file: clear it.
+        ExclusiveRename.removeLeftoverPlaceholder(dir: AT_FDCWD, dest.path)
+
         // Already there from an earlier run? Keep it if it's byte-identical.
         if fm.fileExists(atPath: dest.path) {
             let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? -1
@@ -321,14 +324,17 @@ nonisolated final class CopyEngine: @unchecked Sendable {
 
     // MARK: Naming
 
-    /// Atomically renames `src` to `dest` only if `dest` doesn't exist (RENAME_EXCL).
+    /// Renames `src` to `dest` only if `dest` doesn't exist (`ExclusiveRename`: RENAME_EXCL, or a
+    /// claimed placeholder on exFAT/FAT drives that lack it).
     /// On collision picks the next free name and retries (bounded), or with `renameOnCollision: false`
     /// throws `.destinationExists` without touching anything. Returns the final URL.
-    static func moveWithoutOverwriting(_ src: URL, to dest: URL, renameOnCollision: Bool = true) throws -> URL {
+    static func moveWithoutOverwriting(_ src: URL, to dest: URL, renameOnCollision: Bool = true,
+                                       atomicRename: ExclusiveRename.AtomicRename = ExclusiveRename.systemAtomicRename) throws -> URL {
         var target = dest
         for _ in 0..<maxRenameAttempts {
-            if renamex_np(src.path, target.path, UInt32(RENAME_EXCL)) == 0 { return target }
-            let err = errno
+            let err = ExclusiveRename.rename(fromDir: AT_FDCWD, src.path, toDir: AT_FDCWD, target.path,
+                                             atomicRename: atomicRename)
+            if err == 0 { return target }
             guard err == EEXIST else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [NSFilePathErrorKey: target.path])
             }
