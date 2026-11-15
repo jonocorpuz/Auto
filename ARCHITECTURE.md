@@ -187,6 +187,7 @@ Auto/                         # repo root
 │   ├── Core/                 # pure, testable engines, no SwiftUI
 │   │   ├── VolumeWatcher.swift     #   NSWorkspace mount notifications, refresh off main
 │   │   ├── VolumeClassifier.swift  #   card vs work/backup drive vs ignored volume
+│   │   ├── VolumeSpace.swift       #   free bytes on a volume (exFAT/FAT report 0 for "important usage")
 │   │   ├── VolumeIdentity.swift    #   card / volume identity (volume UUID + normalized path)
 │   │   ├── MediaTypes.swift        #   extensions → MediaKind, skipped folders
 │   │   ├── MediaFile.swift         #   MediaFile, MediaKind, Camera models
@@ -216,6 +217,7 @@ Auto/                         # repo root
 │   │   ├── ShootSummary.swift      #   shoot counts + representative file
 │   │   ├── IngestDuplicates.swift  #   card files already verified elsewhere (name + size + MD5), by place; nothing hashes here
 │   │   ├── FileHasher.swift        #   cancellable MD5 of a file (8 MB chunks, F_NOCACHE)
+│   │   ├── ExclusiveRename.swift   #   move to a name only if free: RENAME_EXCL, or a claimed placeholder on exFAT/FAT
 │   │   ├── ChecksumStore.swift     #   persistent MD5 cache (checksums.json), keyed by volume, path, size, mtime, inode, ctime; serialized saves
 │   │   ├── ShootSync.swift         #   ShootSyncChecker: inventories copies, size pass then checksum pass; read-only, fails closed
 │   │   └── ShootSyncPlan.swift     #   ShootSyncPlanner: Sync Now plan (copy missing files from a good copy); never deletes or overwrites
@@ -435,14 +437,14 @@ Files in `~/Library/Application Support/Auto/`:
 
 1. **Read-only sources:** Auto never writes to, renames or deletes anything on a card.
 2. **Verify before trust:** A card is backed up only when every file has a checksum-identical copy on the work drive or in an online registered shoot (`BackupVerifier`). Shoot coverage (`ShootCoverageChecker`) reads only inside the shoot folder and never counts card files. Name and size only pick candidates. Copies stream into a unique `O_EXCL` partial, are flushed with `F_FULLFSYNC`, re-read uncached, and are hashed again before they count.
-3. **Never overwrite:** The final name is claimed with `renamex_np(RENAME_EXCL)`, so an existing file is never replaced. A name collision gets a unique suffix instead. An identical file from an earlier run is kept.
+3. **Never overwrite:** The final name is claimed through `ExclusiveRename`, so an existing file is never replaced. On APFS/HFS+ that is `RENAME_EXCL`. exFAT and FAT drives lack it (ENOTSUP), so there the name is claimed with an empty `O_EXCL` placeholder and the file is renamed over that placeholder only. A placeholder left by a crash or unplug is marked (access time 15 June 1980) and is cleared on the next run once it is over a minute old; it never counts as a file or a sidecar. A name collision gets a unique suffix instead. An identical file from an earlier run is kept.
 4. **Fixture cards (the "mock mode"):**
    - Tests build a fake card in a temp directory (DCIM / PRIVATE/M4ROOT layouts, tiny media files and sidecars) via `AutoTests/Support/FixtureCard.swift`.
    - For manual runs, launch with `-AutoFixtureCard <path>` (UserDefaults launch argument) to treat a folder as a mounted card. The window also opens at launch, since no mount event fires for it.
 5. **Integration fallbacks:** *(Phase 3, planned)* If Resolve isn't running or scripting is unavailable, the Resolve step reports "skipped: Resolve unavailable" and the ingest still counts as a success. Pipeline steps are independent and re-runnable.
 6. **Cancellation:** Copy and verification runs are cancellable. A failed or cancelled copy removes its partial file, so nothing half-written is left under a final name.
 7. **Destination checks:** Before any folder is created and again before each copy, the destination must resolve (symlinks resolved through the nearest existing ancestor) to inside the work folder, must not be on a card, and must not have a file where a folder should be (`ShootPlanner.checkDestination` / `createDirectories`). Path containment is lexical. Dangling symlinks are rejected, and the work folder itself is never created: if it is missing (drive unplugged), New Shoot and Copy stop with an error.
-8. **Shoot folders:** `ShootFolders` applies the same rules. The chosen parent must exist and is never created, each folder is made with an exclusive mkdir, and the sidecar is written with `O_EXCL` and `RENAME_EXCL` through a directory fd, after a card check. An existing folder is adopted only through the explicit "Use this folder". Forgetting a shoot removes its registry entry only. A corrupt registry is kept as `shoots.json.corrupt-<ts>`, never overwritten.
+8. **Shoot folders:** `ShootFolders` applies the same rules. The chosen parent must exist and is never created, each folder is made with an exclusive mkdir, and the sidecar is written with `O_EXCL` and `ExclusiveRename` through a directory fd, after a card check. An existing folder is adopted only through the explicit "Use this folder". Forgetting a shoot removes its registry entry only. A corrupt registry is kept as `shoots.json.corrupt-<ts>`, never overwritten.
 
 ---
 

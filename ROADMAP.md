@@ -128,6 +128,8 @@ Main feature: every speech and ceremony synced across cameras and recorders on i
 
 ## Backlog / Ideas
 
+- Cull on exFAT/FAT drives: `CullApplier` still refuses volumes without `RENAME_EXCL`; move it onto `ExclusiveRename` (journal and undo need care)
+- A removable volume with no card layout (e.g. a FAT32 stick) is treated as a card, so it can't hold a shoot; decide whether the user can mark one as a drive
 - xxHash for faster verification on large cards
 - Proxy generation in Resolve instead of AVFoundation
 - Investigate one-off Media Library (Apple Music) TCC prompt seen on a fresh build; likely stale TCC grant after re-signing
@@ -144,6 +146,7 @@ Main feature: every speech and ceremony synced across cameras and recorders on i
 
 | Date | Decision | Why |
 | :--- | :--- | :--- |
+| 2026-11-14 | exFAT and FAT drives are supported for shoots and copies: where `RENAME_EXCL` is unavailable the final name is claimed with an empty `O_EXCL` placeholder, then renamed over (`ExclusiveRename`). Free space is the larger of macOS's two figures (`VolumeSpace`). | External SSDs are commonly exFAT. Refusing them (the earlier policy) made shoots on them impossible, and "important usage" capacity reads 0 there. Never-overwrite still holds. |
 | 2026-11-08 | Video edit: a Claude session drives Resolve through the user's `davinci-resolve` MCP server; Auto pre-computes clip metadata, junk checks and audio-sync candidates and hands them over as evidence. Synced events become stacked timelines (no native multicam: script-created multicam needs 21.1, and free 21.1 has no Python scripting) | Auto-sync fails in real cases and needs reasoning; local evidence keeps the session short and cheap |
 | 2026-11-03 | Xcode project (not SwiftPM like Backed) | Asset catalogs, signing, previews, test hosting |
 | 2026-11-03 | App Sandbox **off** | Needs free access to `/Volumes/*`, the work folder, and spawning Resolve scripting. Revisit only for Mac App Store. |
