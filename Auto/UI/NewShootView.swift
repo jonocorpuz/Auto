@@ -275,6 +275,10 @@ private struct CreateShootSheet: View {
                 case .invalidName:
                     problem("Not a usable folder name.")
                 }
+            } else {
+                // Still checking the folder for this name. Keep a line here so the form doesn't
+                // collapse and re-expand on every keystroke; Create stays disabled until it's known.
+                caption("Creates \(url.appendingPathComponent(trimmed).path)")
             }
         } else {
             problem("Choose where the shoot folder should go.")
