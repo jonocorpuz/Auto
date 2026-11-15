@@ -40,7 +40,7 @@ private struct CreateShootSheet: View {
     @State private var error: String?
     @State private var finished = false
     @State private var working = false
-    @State private var separateCameras = true
+    @State private var separateCameras = false
     @FocusState private var nameFocused: Bool
 
     /// The form is read-only while creating and once a (partial) create has finished.
